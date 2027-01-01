@@ -14,7 +14,7 @@
     staticData: null,
     password: null,
     tableMode: 'ads',
-    filter: 'all',
+    filter: 'active',
     search: '',
     metrikaMode: 'sources',
     sort: {
@@ -131,6 +131,12 @@
     return `<span class="badge ${map[status] || 'b-gray'}" title="${esc(status || '')}">${esc(STATUS_RU[status] || status || '—')}</span>`;
   }
   function stateBadge(state) {
+    if (state === 'REPORT') {
+      return '<span class="badge b-green" title="Объявление отсутствует в списке API, но по отчёту Директа идут показы">показы идут</span>';
+    }
+    if (state === 'REPORT_OLD') {
+      return '<span class="badge b-gray" title="Объявление есть в отчёте Директа, но отсутствует в списке API">нет в API</span>';
+    }
     const map = { ON: 'b-blue', SUSPENDED: 'b-amber', OFF: 'b-gray', ARCHIVED: 'b-gray', ENDED: 'b-gray' };
     return `<span class="badge ${map[state] || 'b-gray'}" title="${esc(state || '')}">${esc(STATE_RU[state] || state || '—')}</span>`;
   }
@@ -419,7 +425,7 @@
           <span>показы <b>${fmtInt(c.stats.impressions)}</b></span>
           <span>клики <b>${fmtInt(c.stats.clicks)}</b></span>
           <span>расход <b>${fmtMoney(c.stats.cost)}</b></span>
-          <span>объявлений <b>${c.ads_active}/${c.ads_total}</b></span>
+          <span title="Активных (или показывающих) объявлений / всего в кампании">объявлений <b>${c.ads_active}/${c.ads_total}</b></span>
         </div>
         ${notes.join('')}
       </div>`;
@@ -436,38 +442,42 @@
     return [{ key: 'name', label: 'Кампания', sortKey: 'name', always: true }, { key: 'status', label: 'Статус', sortKey: 'status' }, ...DIRECT_NUM_COLS];
   }
 
-  function filterOptions(mode) {
-    if (mode === 'ads') {
-      return [
-        { key: 'all', label: 'Все' },
-        { key: 'active', label: 'Не в архиве' },
-        { key: 'shown', label: 'С показами' },
-      ];
-    }
+  function filterOptions() {
     return [
       { key: 'all', label: 'Все' },
-      { key: 'active', label: 'Включённые' },
+      { key: 'active', label: 'Не в архиве' },
       { key: 'shown', label: 'С показами' },
     ];
+  }
+
+  function isActiveRow(r) {
+    return r.state !== 'ARCHIVED' && r.state !== 'REPORT_OLD';
   }
 
   function directRows(d, mode) {
     const direct = d.direct;
     if (mode === 'ads') {
-      return direct.ads.map((a) => ({
-        id: a.id,
-        name: a.title || 'Без заголовка',
-        sub: a.text || '',
-        campaign: a.campaign_name || '',
-        campaignShort: shortCampaign(a.campaign_name),
-        status: a.status,
-        state: a.state,
-        clarification: a.clarification,
-        ...a.stats,
-      }));
+      return direct.ads.map((a) => {
+        const inApi = a.in_api !== false;
+        return {
+          id: a.id,
+          inApi,
+          name: inApi ? (a.title || 'Без заголовка') : 'Объявление из отчёта',
+          sub: inApi
+            ? (a.text || '')
+            : `ID ${a.id} · есть в отчёте Директа, но отсутствует в списке объявлений API`,
+          campaign: a.campaign_name || '',
+          campaignShort: shortCampaign(a.campaign_name),
+          status: a.status,
+          state: a.state,
+          clarification: a.clarification,
+          ...a.stats,
+        };
+      });
     }
     return direct.campaigns.map((c) => ({
       id: c.id,
+      inApi: true,
       name: c.name,
       short: shortCampaign(c.name),
       startDate: c.start_date,
@@ -486,25 +496,27 @@
     const sort = state.sort[mode];
     const rows = directRows(d, mode);
 
-    // Чипы фильтра
-    const opts = filterOptions(mode);
+    // Чипы фильтра (с количеством записей)
+    const opts = filterOptions();
+    const counts = {
+      all: rows.length,
+      active: rows.filter(isActiveRow).length,
+      shown: rows.filter((r) => (r.impressions || 0) > 0).length,
+    };
     $('#table-filter').innerHTML = opts.map((o) =>
-      `<button type="button" class="chip ${state.filter === o.key ? 'active' : ''}" data-filter="${o.key}">${o.label}</button>`
+      `<button type="button" class="chip ${state.filter === o.key ? 'active' : ''}" data-filter="${o.key}">${o.label}<span class="chip-count">${counts[o.key]}</span></button>`
     ).join('');
     $('#table-search').placeholder = mode === 'ads' ? 'Поиск по объявлению…' : 'Поиск по кампании…';
 
     let filtered = rows.filter((r) => {
-      if (state.filter === 'active') {
-        if (mode === 'ads') return r.state !== 'ARCHIVED';
-        return r.state === 'ON';
-      }
+      if (state.filter === 'active') return isActiveRow(r);
       if (state.filter === 'shown') return (r.impressions || 0) > 0;
       return true;
     });
     if (state.search) {
       const q = state.search.toLowerCase();
       filtered = filtered.filter((r) =>
-        `${r.name} ${r.sub || ''} ${r.campaign || ''} ${r.short || ''}`.toLowerCase().includes(q)
+        `${r.name} ${r.sub || ''} ${r.campaign || ''} ${r.short || ''} ${r.id || ''}`.toLowerCase().includes(q)
       );
     }
 
@@ -532,7 +544,7 @@
     }).join('') + '</tr>';
 
     const body = filtered.map((r) => {
-      const dim = mode === 'ads' ? r.state === 'ARCHIVED' : r.state !== 'ON';
+      const dim = mode === 'ads' ? !isActiveRow(r) : r.state !== 'ON';
       let mainCell;
       if (mode === 'ads') {
         mainCell = `<div class="cell-main">
@@ -551,7 +563,9 @@
           <div class="cell-sub" title="${esc(r.name)}">${esc(r.name)}</div>
         </div>`;
       }
-      const statusCell = `<div class="cell-tags" style="margin-top:0">${statusBadge(r.status)}${stateBadge(r.state)}</div>`;
+      const statusCell = r.inApi === false
+        ? `<div class="cell-tags" style="margin-top:0">${stateBadge(r.state)}</div>`
+        : `<div class="cell-tags" style="margin-top:0">${statusBadge(r.status)}${stateBadge(r.state)}</div>`;
       const numCells = DIRECT_NUM_COLS.map((col) => {
         const v = r[col.key];
         const text = DIRECT_FORMAT[col.key](v);
@@ -1060,7 +1074,7 @@
       const btn = e.target.closest('button[data-mode]');
       if (!btn) return;
       state.tableMode = btn.dataset.mode;
-      state.filter = 'all';
+      state.filter = 'active';
       state.search = '';
       $('#table-search').value = '';
       $$('#table-mode button').forEach((b) => b.classList.toggle('active', b.dataset.mode === state.tableMode));

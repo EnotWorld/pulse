@@ -336,17 +336,33 @@ def _store(data: dict, now: int) -> None:
                         f"Кампания ID {cur.get('campaign_id')}",
                     )
 
+        # Активные/показывающиеся объявления: из API (State == ON) плюс объявления,
+        # которые есть в отчёте (идут показы за последние 2 дня), но отсутствуют в Ads.get.
+        api_ad_ids = {str(a.get("Id")) for a in ads}
+        recent_cutoff = (datetime.now(MSK).date() - timedelta(days=1)).isoformat()
+        serving_report_campaigns = {
+            str(r["CampaignId"])
+            for r in ad_rows
+            if str(r.get("AdId")) not in api_ad_ids
+            and r.get("Date", "") >= recent_cutoff
+            and (_num(r.get("Impressions")) or 0) > 0
+        }
         active_ad_campaigns = {
             str(a.get("CampaignId")) for a in ads if a.get("State") == "ON"
-        }
+        } | serving_report_campaigns
         for c in campaigns:
-            if c.get("State") == "ON" and str(c.get("Id")) not in active_ad_campaigns:
+            cid = str(c.get("Id"))
+            dedup = f"direct:no-ads:{cid}"
+            if c.get("State") == "ON" and cid not in active_ad_campaigns:
                 add_event(
                     conn, now, "warn", "direct",
                     f"Кампания «{c.get('Name')}» включена, но активных объявлений нет",
                     "Объявления в архиве — показы не идут. Проверьте кампанию в Директе.",
-                    dedup=f"direct:no-ads:{c.get('Id')}", dedup_ttl=12 * 3600,
+                    dedup=dedup, dedup_ttl=12 * 3600,
                 )
+            else:
+                # Условие больше не выполняется — убираем устаревшее предупреждение.
+                conn.execute("DELETE FROM events WHERE dedup = ?", (dedup,))
 
         kv_set(conn, "direct_state:v1", {"campaigns": camp_state, "ads": ad_state})
 

@@ -561,6 +561,7 @@ h3 { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -0.01em; disp
 }
 .chip:hover { color: var(--text); border-color: var(--border-strong); }
 .chip.active { background: rgba(96, 165, 250, 0.15); color: #cfe0ff; border-color: rgba(96, 165, 250, 0.3); }
+.chip-count { margin-left: 5px; font-family: var(--mono); font-size: 10px; opacity: 0.65; }
 
 .search {
   display: flex;

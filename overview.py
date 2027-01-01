@@ -200,12 +200,56 @@ def _direct_overview(days: int, now: int) -> dict:
         s["cost"] += r["cost"] or 0
         s["conversions"] += r["conversions"] or 0
 
+    api_ad_ids = {int(a["id"]) for a in ads}
+
     ads_by_campaign: dict[int, dict] = {}
     for a in ads:
         cid = int(a["campaign_id"] or 0)
         agg = ads_by_campaign.setdefault(cid, {"total": 0, "active": 0})
         agg["total"] += 1
         if a["state"] == "ON":
+            agg["active"] += 1
+
+    # Статистика по объявлениям за период.
+    ad_stats: dict[int, dict] = {}
+    for r in ad_daily:
+        s = ad_stats.setdefault(
+            int(r["ad_id"]), {"impressions": 0.0, "clicks": 0.0, "cost": 0.0, "conversions": 0.0}
+        )
+        s["impressions"] += r["impressions"] or 0
+        s["clicks"] += r["clicks"] or 0
+        s["cost"] += r["cost"] or 0
+        s["conversions"] += r["conversions"] or 0
+
+    # Объявления, которые есть в отчёте, но отсутствуют в Ads.get (например,
+    # активное объявление, которое API не отдаёт в списке). Считаем их по отчёту.
+    report_only: dict[int, dict] = {}
+    for r in ad_daily:
+        aid = int(r["ad_id"])
+        if aid in api_ad_ids:
+            continue
+        info = report_only.setdefault(
+            aid,
+            {
+                "campaign_id": int(r["campaign_id"]),
+                "last_date": "",
+                "impressions": 0.0,
+                "clicks": 0.0,
+                "cost": 0.0,
+                "conversions": 0.0,
+            },
+        )
+        info["last_date"] = max(info["last_date"], r["date"])
+        info["impressions"] += r["impressions"] or 0
+        info["clicks"] += r["clicks"] or 0
+        info["cost"] += r["cost"] or 0
+        info["conversions"] += r["conversions"] or 0
+    serving_cutoff = (today - timedelta(days=1)).isoformat()
+    for info in report_only.values():
+        info["serving"] = info["last_date"] >= serving_cutoff and info["impressions"] > 0
+        agg = ads_by_campaign.setdefault(info["campaign_id"], {"total": 0, "active": 0})
+        agg["total"] += 1
+        if info["serving"]:
             agg["active"] += 1
 
     campaigns_out = []
@@ -229,17 +273,6 @@ def _direct_overview(days: int, now: int) -> dict:
             }
         )
 
-    # Статистика по объявлениям за период.
-    ad_stats: dict[int, dict] = {}
-    for r in ad_daily:
-        s = ad_stats.setdefault(
-            int(r["ad_id"]), {"impressions": 0.0, "clicks": 0.0, "cost": 0.0, "conversions": 0.0}
-        )
-        s["impressions"] += r["impressions"] or 0
-        s["clicks"] += r["clicks"] or 0
-        s["cost"] += r["cost"] or 0
-        s["conversions"] += r["conversions"] or 0
-
     camp_names = {int(c["id"]): c["name"] for c in campaigns}
     ads_out = []
     for a in ads:
@@ -257,7 +290,27 @@ def _direct_overview(days: int, now: int) -> dict:
                 "state": a["state"],
                 "status": a["status"],
                 "clarification": a["clarification"],
+                "in_api": True,
                 "stats": _finalize_stats(s["impressions"], s["clicks"], s["cost"], s["conversions"]),
+            }
+        )
+    for aid, info in report_only.items():
+        cid = info["campaign_id"]
+        ads_out.append(
+            {
+                "id": aid,
+                "campaign_id": cid,
+                "campaign_name": camp_names.get(cid, ""),
+                "title": None,
+                "text": None,
+                "href": None,
+                "state": "REPORT" if info["serving"] else "REPORT_OLD",
+                "status": "UNKNOWN",
+                "clarification": "Объявление есть в отчёте Директа, но отсутствует в списке объявлений API",
+                "in_api": False,
+                "stats": _finalize_stats(
+                    info["impressions"], info["clicks"], info["cost"], info["conversions"]
+                ),
             }
         )
 
