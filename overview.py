@@ -129,6 +129,16 @@ def _domains_overview(now: int) -> list[dict]:
                 else None
             )
 
+            tls_days = latest["tls_days"] if latest else None
+            if tls_days is None:
+                # Не теряем последний известный срок сертификата из-за разового сбоя TLS-проверки.
+                tls_row = conn.execute(
+                    "SELECT tls_days FROM domain_checks WHERE host = ? AND tls_days IS NOT NULL "
+                    "ORDER BY ts DESC LIMIT 1",
+                    (host,),
+                ).fetchone()
+                tls_days = tls_row["tls_days"] if tls_row else None
+
             item = {
                 "host": host,
                 "label": h["label"],
@@ -136,7 +146,7 @@ def _domains_overview(now: int) -> list[dict]:
                 "ok": bool(latest["ok"]) if latest else None,
                 "status": latest["status"] if latest else None,
                 "latency_ms": latest["latency_ms"] if latest else None,
-                "tls_days": latest["tls_days"] if latest else None,
+                "tls_days": tls_days,
                 "checked_at": latest["ts"] if latest else None,
                 "error": latest["error"] if latest else None,
                 "final_url": latest["final_url"] if latest else None,
