@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#070b13">
+  <title>Пульт проектов</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230d1524'/%3E%3Cpath d='M8 34h12l5-14 8 28 6-20 4 6h13' fill='none' stroke='%2334d399' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="static/fonts.css">
+  <link rel="stylesheet" href="static/app.css">
+</head>
+<body>
+  <div class="aurora" aria-hidden="true"></div>
+
+  <!-- Экран входа для зашифрованной статической версии -->
+  <div id="lock" class="lock hidden" role="dialog" aria-modal="true" aria-labelledby="lock-title">
+    <div class="lock-card">
+      <div class="lock-logo" aria-hidden="true">
+        <svg viewBox="0 0 64 64" width="46" height="46"><path d="M7 34h12l5-15 9 29 6-21 4 7h14" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </div>
+      <div class="eyebrow">Закрытый контур</div>
+      <h1 id="lock-title">Пульт проектов</h1>
+      <p class="lock-text">Данные дашборда зашифрованы. Введите пароль доступа, чтобы открыть сводку.</p>
+      <form id="lock-form" autocomplete="off">
+        <div class="lock-field">
+          <input id="lock-password" type="password" placeholder="Пароль доступа" autocomplete="current-password" required>
+        </div>
+        <label class="lock-remember">
+          <input id="lock-remember" type="checkbox"> <span>Запомнить на этом устройстве</span>
+        </label>
+        <button type="submit" class="btn btn-primary lock-submit" id="lock-submit">Открыть дашборд</button>
+        <div id="lock-error" class="lock-error" role="alert"></div>
+      </form>
+      <div class="lock-foot">Данные передаются только в зашифрованном виде</div>
+    </div>
+  </div>
+
+  <div id="app" class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="30" height="30"><path d="M7 34h12l5-15 9 29 6-21 4 7h14" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <div class="brand-text">
+          <div class="brand-title">Пульт проектов</div>
+          <div class="brand-sub">SiteForSVO · SvoAds · Яндекс Метрика</div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div id="health-pill" class="health-pill ok" title="">
+          <span class="health-dot"></span>
+          <span id="health-text">Загрузка…</span>
+        </div>
+        <div class="segmented" id="period-switch" role="group" aria-label="Период">
+          <button type="button" data-days="7">7 дней</button>
+          <button type="button" data-days="30" class="active">30 дней</button>
+        </div>
+        <div class="updated">
+          <span class="updated-label">Обновлено</span>
+          <span id="updated-at" class="mono">—</span>
+        </div>
+        <button type="button" id="refresh-btn" class="btn btn-icon" title="Обновить данные" aria-label="Обновить данные">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section class="kpis" id="kpis" aria-label="Ключевые показатели"></section>
+
+      <section class="section" id="domains-section">
+        <div class="section-head">
+          <div>
+            <div class="eyebrow">Доступность</div>
+            <h2>Домены SiteForSVO</h2>
+          </div>
+          <div class="section-hint" id="domains-hint"></div>
+        </div>
+        <div class="domain-grid" id="domain-grid"></div>
+      </section>
+
+      <section class="section" id="direct-section">
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <div class="eyebrow">Реклама</div>
+              <h3>Яндекс Директ <span class="head-tag">SvoAds</span></h3>
+              <div class="panel-sub" id="direct-sub">Кампании, объявления, статусы модерации и сравнение</div>
+            </div>
+            <div class="panel-head-right" id="direct-head-right"></div>
+          </div>
+
+          <div class="direct-top">
+            <div class="direct-main">
+              <div class="stat-row" id="direct-stats"></div>
+              <div class="subcard chart-card">
+                <div class="subcard-head">
+                  <span class="subcard-title">Динамика по дням</span>
+                  <span class="subcard-note">показы и клики <span class="period-label"></span></span>
+                </div>
+                <div id="chart-direct" class="chart" style="height:230px"></div>
+              </div>
+            </div>
+            <div class="direct-side">
+              <div class="subcard camp-card">
+                <div class="subcard-head">
+                  <span class="subcard-title">Кампании</span>
+                  <span class="subcard-note" id="camps-note"></span>
+                </div>
+                <div id="camp-list" class="camp-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="compare">
+            <div class="compare-head">
+              <div class="compare-title-row">
+                <span class="subcard-title">Сравнение</span>
+                <div class="segmented segmented-sm" id="table-mode" role="group" aria-label="Что сравниваем">
+                  <button type="button" data-mode="ads" class="active">Объявления</button>
+                  <button type="button" data-mode="campaigns">Кампании</button>
+                </div>
+              </div>
+              <div class="compare-tools">
+                <div class="chips" id="table-filter"></div>
+                <div class="search">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                  <input id="table-search" type="search" placeholder="Поиск по объявлению…" aria-label="Поиск по таблице">
+                </div>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table" id="compare-table">
+                <thead id="compare-head"></thead>
+                <tbody id="compare-body"></tbody>
+              </table>
+              <div id="compare-empty" class="empty hidden">Ничего не найдено под выбранный фильтр</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="metrika-section">
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <div class="eyebrow">Аналитика</div>
+              <h3>Яндекс Метрика <span class="head-tag" id="counter-tag">счётчик</span></h3>
+              <div class="panel-sub">Сравнение площадок и каналов: визиты, отказы, глубина и цели</div>
+            </div>
+            <div class="panel-head-right" id="metrika-head-right"></div>
+          </div>
+
+          <div class="metrika-top">
+            <div class="subcard chart-card">
+              <div class="subcard-head">
+                <span class="subcard-title">Визиты по источникам</span>
+                <span class="subcard-note">UTM source · <span class="period-label"></span></span>
+              </div>
+              <div id="chart-metrika" class="chart" style="height:250px"></div>
+            </div>
+            <div class="subcard funnel-card">
+              <div class="subcard-head">
+                <span class="subcard-title">Воронка целей</span>
+                <span class="subcard-note" id="funnel-note"></span>
+              </div>
+              <div id="funnel" class="funnel"></div>
+              <div class="funnel-extra" id="funnel-extra"></div>
+            </div>
+          </div>
+
+          <div class="source-cards" id="source-cards"></div>
+
+          <div class="compare">
+            <div class="compare-head">
+              <div class="compare-title-row">
+                <span class="subcard-title">Сравнение площадок</span>
+                <div class="segmented segmented-sm" id="metrika-mode" role="group" aria-label="Разрез">
+                  <button type="button" data-mode="sources" class="active">UTM-источники</button>
+                  <button type="button" data-mode="channels">Каналы</button>
+                </div>
+              </div>
+              <div class="compare-tools">
+                <span class="subcard-note" id="metrika-table-note"></span>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table" id="metrika-table">
+                <thead id="metrika-head"></thead>
+                <tbody id="metrika-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="bottom-grid">
+        <div class="panel">
+          <div class="panel-head panel-head-sm">
+            <div>
+              <div class="eyebrow">Хроника</div>
+              <h3>Лента событий</h3>
+            </div>
+            <div class="panel-head-right"><span class="subcard-note" id="events-note"></span></div>
+          </div>
+          <div id="events-list" class="events-list"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head panel-head-sm">
+            <div>
+              <div class="eyebrow">Система</div>
+              <h3>Сборщики данных</h3>
+            </div>
+          </div>
+          <div id="collectors-list" class="collectors"></div>
+          <div class="sys-meta" id="sys-meta"></div>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <span>Пульт проектов · локальный мониторинг</span>
+        <span class="mono" id="footer-info"></span>
+      </footer>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="static/vendor/echarts.min.js"></script>
+  <script src="static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+[Unit]
+Description=Project Pulse dashboard (local)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/andreyka/Work/pulse
+Environment=PATH=/home/andreyka/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/andreyka/Work/pulse/.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8787 --workers 1
+Restart=always
+RestartSec=3
+StartLimitIntervalSec=0
+
+[Install]
+WantedBy=default.target
