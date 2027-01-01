@@ -46,28 +46,35 @@ def _short_error(exc: Exception) -> str:
 
 
 async def _check_host(client: httpx.AsyncClient, host: str) -> dict:
-    started = time.perf_counter()
-    status: int | None = None
-    latency_ms: int | None = None
-    final_url: str | None = None
-    marker_ok = False
-    error: str | None = None
-    try:
-        resp = await client.get(f"https://{host}/")
-        latency_ms = int((time.perf_counter() - started) * 1000)
-        status = resp.status_code
-        final_url = str(resp.url)
-        marker_ok = CONTENT_MARKER in resp.text.lower()
-        if status != 200:
-            error = f"HTTP {status}"
-        elif not marker_ok:
-            error = "Нет ожидаемого содержимого страницы"
-    except Exception as exc:  # noqa: BLE001
-        latency_ms = int((time.perf_counter() - started) * 1000)
-        error = _short_error(exc)
+    for attempt in range(2):
+        started = time.perf_counter()
+        try:
+            resp = await client.get(f"https://{host}/")
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            status = resp.status_code
+            final_url = str(resp.url)
+            marker_ok = CONTENT_MARKER in resp.text.lower()
+            if status != 200:
+                error = f"HTTP {status}"
+            elif not marker_ok:
+                error = "Нет ожидаемого содержимого страницы"
+            else:
+                error = None
+            ok = error is None
+        except Exception as exc:  # noqa: BLE001
+            status = None
+            final_url = None
+            marker_ok = False
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            error = _short_error(exc)
+            ok = False
+        if ok:
+            break
+        # Повторная попытка: разовый сетевой таймаут — не повод считать сайт упавшим.
+        if attempt == 0:
+            await asyncio.sleep(0.8)
 
-    ok = bool(status == 200 and marker_ok and error is None)
-    tls_days = await asyncio.to_thread(_tls_expiry_days, host)
+    tls_days = await asyncio.to_thread(_tls_expiry_days, host) if ok else None
     return {
         "host": host,
         "ok": ok,
@@ -89,12 +96,18 @@ async def collect_domains() -> None:
     ok = True
     error: str | None = None
     try:
-        timeout = httpx.Timeout(12.0, connect=6.0)
+        timeout = httpx.Timeout(18.0, connect=8.0, pool=10.0)
         headers = {"User-Agent": UA, "Accept": "text/html,*/*"}
+        limits = httpx.Limits(max_connections=6, max_keepalive_connections=4)
+        semaphore = asyncio.Semaphore(6)
         async with httpx.AsyncClient(
-            timeout=timeout, headers=headers, follow_redirects=True
+            timeout=timeout, headers=headers, follow_redirects=True, limits=limits
         ) as client:
-            results = await asyncio.gather(*(_check_host(client, h) for h in hosts))
+            async def guarded(host: str) -> dict:
+                async with semaphore:
+                    return await _check_host(client, host)
+
+            results = await asyncio.gather(*(guarded(h) for h in hosts))
 
         pending_down: list[tuple[str, str]] = []
         pending_up: list[tuple[str, str]] = []
