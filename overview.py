@@ -8,17 +8,32 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from config import (
+    BASE_DIR,
+    DIRECT_INTERVAL,
     DOMAIN,
     DOMAIN_INTERVAL,
     FUNNEL_KEYS,
     GOALS,
     METRIKA_COUNTER_ID,
+    METRIKA_INTERVAL,
     RETENTION_DAYS,
     get_hosts,
 )
 from db import ro
 
 MSK = ZoneInfo("Europe/Moscow")
+
+
+def _load_ad_overrides() -> dict:
+    """Ручные подписи для объявлений, которых нет в Ads.get (например, нейрообъявления)."""
+    path = BASE_DIR / "ad_overrides.json"
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def _today():
@@ -294,16 +309,22 @@ def _direct_overview(days: int, now: int) -> dict:
                 "stats": _finalize_stats(s["impressions"], s["clicks"], s["cost"], s["conversions"]),
             }
         )
+    overrides = _load_ad_overrides()
     for aid, info in report_only.items():
         cid = info["campaign_id"]
+        ov = overrides.get(str(aid), {})
         ads_out.append(
             {
                 "id": aid,
                 "campaign_id": cid,
                 "campaign_name": camp_names.get(cid, ""),
-                "title": None,
-                "text": None,
-                "href": None,
+                # Похоже на нейрообъявление: API такие объявления не отдаёт в Ads.get,
+                # но они видны в отчёте по показам.
+                "title": ov.get("title") or "Нейрообъявление",
+                "text": ov.get("text")
+                or f"ID {aid} · есть в отчёте Директа, но отсутствует в списке объявлений API",
+                "href": ov.get("href"),
+                "kind": ov.get("kind") or "neuro",
                 "state": "REPORT" if info["serving"] else "REPORT_OLD",
                 "status": "UNKNOWN",
                 "clarification": "Объявление есть в отчёте Директа, но отсутствует в списке объявлений API",
@@ -518,8 +539,8 @@ def build_overview(days: int = 30) -> dict:
     collectors = []
     for name, interval, label in (
         ("domains", DOMAIN_INTERVAL, "Проверка доменов"),
-        ("direct", 300, "Яндекс Директ"),
-        ("metrika", 300, "Яндекс Метрика"),
+        ("direct", DIRECT_INTERVAL, "Яндекс Директ"),
+        ("metrika", METRIKA_INTERVAL, "Яндекс Метрика"),
     ):
         r = runs.get(name)
         stale = bool(r and (now - r["ts"]) > max(interval * 4, 600))

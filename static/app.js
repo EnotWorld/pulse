@@ -462,10 +462,11 @@
         return {
           id: a.id,
           inApi,
-          name: inApi ? (a.title || 'Без заголовка') : 'Объявление из отчёта',
+          kind: a.kind || null,
+          name: inApi ? (a.title || 'Без заголовка') : (a.title || 'Нейрообъявление'),
           sub: inApi
             ? (a.text || '')
-            : `ID ${a.id} · есть в отчёте Директа, но отсутствует в списке объявлений API`,
+            : (a.text || `ID ${a.id} · есть в отчёте Директа, но отсутствует в списке объявлений API`),
           campaign: a.campaign_name || '',
           campaignShort: shortCampaign(a.campaign_name),
           status: a.status,
@@ -549,7 +550,7 @@
       if (mode === 'ads') {
         mainCell = `<div class="cell-main">
           <div class="cell-title">${esc(r.name)}</div>
-          <div class="cell-tags"><span class="camp-chip" title="${esc(r.campaign)}">${esc(r.campaignShort)}</span></div>
+          <div class="cell-tags">${r.kind === 'neuro' ? '<span class="camp-chip neuro">нейро</span>' : ''}<span class="camp-chip" title="${esc(r.campaign)}">${esc(r.campaignShort)}</span></div>
           ${r.sub ? `<div class="cell-sub" title="${esc(r.sub)}">${esc(r.sub)}</div>` : ''}
         </div>`;
       } else {
@@ -995,9 +996,26 @@
   }
 
   async function fetchStaticPayload() {
-    const resp = await fetch('data/overview.json.enc', { cache: 'no-store' });
+    // ts сбрасывает кеш GitHub Pages CDN, чтобы всегда брать свежий слепок.
+    const resp = await fetch(`data/overview.json.enc?ts=${Date.now()}`, { cache: 'no-store' });
     if (!resp.ok) throw new Error('Файл данных не найден');
     return resp.json();
+  }
+
+  let staticTimer = null;
+  function startStaticAutoRefresh() {
+    if (staticTimer) return;
+    staticTimer = setInterval(async () => {
+      if (!state.password || document.hidden) return;
+      try {
+        const payload = await fetchStaticPayload();
+        const data = await decryptPayload(payload, state.password);
+        if (data && data.packages && (!state.staticData || data.generated_at !== state.staticData.generated_at)) {
+          state.staticData = data;
+          renderAll();
+        }
+      } catch (_) { /* сеть недоступна — попробуем в следующий раз */ }
+    }, 45000);
   }
 
   async function unlockWithPassword(password, remember) {
@@ -1012,6 +1030,7 @@
     $('#lock').classList.add('hidden');
     $('#app').classList.remove('hidden');
     renderAll();
+    startStaticAutoRefresh();
   }
 
   async function reloadStatic() {
@@ -1042,6 +1061,7 @@
           $('#lock').classList.add('hidden');
           $('#app').classList.remove('hidden');
           renderAll();
+          startStaticAutoRefresh();
           return;
         }
       } catch (_) {
@@ -1152,7 +1172,7 @@
   function startAutoRefresh() {
     setInterval(() => {
       if (state.mode === 'local' && !document.hidden) loadLocal(state.days, true);
-    }, 30000);
+    }, 20000);
   }
 
   /* ------------------------------------------------------------------ start */
