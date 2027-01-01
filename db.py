@@ -184,20 +184,21 @@ def add_event(
     detail: str = "",
     dedup: str | None = None,
     dedup_ttl: int = 12 * 3600,
-) -> None:
-    """severity: crit | warn | ok | info."""
+) -> bool:
+    """severity: crit | warn | ok | info. Возвращает True, если событие добавлено."""
     if dedup:
         exists = conn.execute(
             "SELECT 1 FROM events WHERE dedup = ? AND ts > ? LIMIT 1",
             (dedup, ts - dedup_ttl),
         ).fetchone()
         if exists:
-            return
+            return False
     conn.execute(
         "INSERT INTO events(ts, severity, category, title, detail, dedup) "
         "VALUES(?, ?, ?, ?, ?, ?)",
         (ts, severity, category, title, detail, dedup),
     )
+    return True
 
 
 def record_run(name: str, ts: int, ok: bool, duration_ms: int, error: str | None = None) -> None:

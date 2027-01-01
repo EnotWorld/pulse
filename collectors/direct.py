@@ -12,6 +12,7 @@ import httpx
 
 from config import DIRECT_API_BASE, STATS_DAYS, TOKEN
 from db import add_event, kv_get, kv_set, record_run, tx
+from notifier import notify
 
 MSK = ZoneInfo("Europe/Moscow")
 
@@ -201,11 +202,12 @@ async def _fetch_all(client: httpx.AsyncClient, today: str) -> dict:
     }
 
 
-def _store(data: dict, now: int) -> None:
+def _store(data: dict, now: int) -> list[str]:
     campaigns = data["campaigns"]
     ads = data["ads"]
     camp_rows = data["camp_rows"]
     ad_rows = data["ad_rows"]
+    notifications: list[str] = []
 
     with tx() as conn:
         prev = kv_get("direct_state:v1", None)
@@ -285,6 +287,7 @@ def _store(data: dict, now: int) -> None:
             str(a.get("Id")): {
                 "state": a.get("State"),
                 "status": a.get("Status"),
+                "clarification": a.get("StatusClarification"),
                 "title": (a.get("TextAd") or {}).get("Title"),
                 "campaign_id": str(a.get("CampaignId")),
             }
@@ -301,6 +304,7 @@ def _store(data: dict, now: int) -> None:
                 dedup="direct:init", dedup_ttl=7 * 86400,
             )
         else:
+            camp_names = {str(c.get("Id")): c.get("Name") for c in campaigns}
             old_camps = prev.get("campaigns", {})
             for cid, cur in camp_state.items():
                 old = old_camps.get(cid)
@@ -316,36 +320,90 @@ def _store(data: dict, now: int) -> None:
                         f"{cur.get('status')}/{cur.get('state')}",
                         detail,
                     )
+                    if cur.get("status") == "ACCEPTED" and old.get("status") != "ACCEPTED":
+                        notifications.append(
+                            f"✅ Кампания прошла модерацию\n«{cur.get('name')}»\n"
+                            f"Статус: {cur.get('status')} · {cur.get('state')}"
+                        )
+                    elif changed_to_rejected:
+                        notifications.append(
+                            f"❌ Кампания отклонена модерацией\n«{cur.get('name')}»"
+                            + (f"\nПричина: {detail}" if detail else "")
+                        )
 
             old_ads = prev.get("ads", {})
             for aid, cur in ad_state.items():
                 old = old_ads.get(aid)
-                if not old:
+                status = cur.get("status")
+                title = cur.get("title") or f"ID {aid}"
+                camp_name = camp_names.get(cur.get("campaign_id"), "")
+                if old is None:
+                    # Объявление появилось между опросами (например, создано и сразу принято).
+                    if status == "REJECTED":
+                        clarification = cur.get("clarification") or ""
+                        add_event(
+                            conn, now, "crit", "direct",
+                            f"Объявление отклонено: «{title}»",
+                            f"Кампания: {camp_name}",
+                            dedup=f"direct:ad-rejected:{aid}", dedup_ttl=7 * 86400,
+                        )
+                        notifications.append(
+                            f"❌ Объявление отклонено модерацией\n«{title}»"
+                            + (f"\nКампания: {camp_name}" if camp_name else "")
+                            + (f"\nПричина: {clarification}" if clarification else "")
+                        )
+                    elif status == "ACCEPTED":
+                        add_event(
+                            conn, now, "ok", "direct",
+                            f"Объявление принято: «{title}»",
+                            f"Кампания: {camp_name}",
+                        )
+                        notifications.append(
+                            f"✅ Объявление прошло модерацию\n«{title}»"
+                            + (f"\nКампания: {camp_name}" if camp_name else "")
+                        )
                     continue
-                if old.get("status") != cur.get("status") and cur.get("status") == "REJECTED":
+                if old.get("status") == status:
+                    continue
+                if status == "REJECTED":
+                    clarification = cur.get("clarification") or ""
                     add_event(
                         conn, now, "crit", "direct",
-                        f"Объявление отклонено: «{cur.get('title') or aid}»",
+                        f"Объявление отклонено: «{title}»",
                         f"Кампания ID {cur.get('campaign_id')}",
                         dedup=f"direct:ad-rejected:{aid}", dedup_ttl=7 * 86400,
                     )
-                elif old.get("status") != cur.get("status") and cur.get("status") == "ACCEPTED":
+                    notifications.append(
+                        f"❌ Объявление отклонено модерацией\n«{title}»"
+                        + (f"\nКампания: {camp_name}" if camp_name else "")
+                        + (f"\nПричина: {clarification}" if clarification else "")
+                    )
+                elif status == "ACCEPTED":
                     add_event(
                         conn, now, "ok", "direct",
-                        f"Объявление принято: «{cur.get('title') or aid}»",
+                        f"Объявление принято: «{title}»",
                         f"Кампания ID {cur.get('campaign_id')}",
+                    )
+                    notifications.append(
+                        f"✅ Объявление прошло модерацию\n«{title}»"
+                        + (f"\nКампания: {camp_name}" if camp_name else "")
                     )
 
         # Активные/показывающиеся объявления: из API (State == ON) плюс объявления,
         # которые есть в отчёте (идут показы за последние 2 дня), но отсутствуют в Ads.get.
         api_ad_ids = {str(a.get("Id")) for a in ads}
         recent_cutoff = (datetime.now(MSK).date() - timedelta(days=1)).isoformat()
-        serving_report_campaigns = {
-            str(r["CampaignId"])
+        serving_report_ids = {
+            str(r.get("AdId"))
             for r in ad_rows
             if str(r.get("AdId")) not in api_ad_ids
             and r.get("Date", "") >= recent_cutoff
             and (_num(r.get("Impressions")) or 0) > 0
+        }
+        serving_report_campaigns = {
+            str(r["CampaignId"])
+            for r in ad_rows
+            if str(r.get("AdId")) in serving_report_ids
         }
         active_ad_campaigns = {
             str(a.get("CampaignId")) for a in ads if a.get("State") == "ON"
@@ -364,7 +422,35 @@ def _store(data: dict, now: int) -> None:
                 # Условие больше не выполняется — убираем устаревшее предупреждение.
                 conn.execute("DELETE FROM events WHERE dedup = ?", (dedup,))
 
-        kv_set(conn, "direct_state:v1", {"campaigns": camp_state, "ads": ad_state})
+        if prev is not None:
+            prev_report = set(prev.get("report_serving", []))
+            camp_by_id = {str(c.get("Id")): c.get("Name") for c in campaigns}
+            for aid in sorted(serving_report_ids - prev_report):
+                campaign_id = next(
+                    (str(r["CampaignId"]) for r in ad_rows if str(r.get("AdId")) == aid), ""
+                )
+                camp_name = camp_by_id.get(campaign_id, f"ID {campaign_id}")
+                add_event(
+                    conn, now, "ok", "direct",
+                    f"Объявление из отчёта начало показываться (ID {aid})",
+                    f"Кампания: {camp_name}. Похоже, нейрообъявление прошло модерацию.",
+                )
+                notifications.append(
+                    f"🆕 Объявление из отчёта начало показываться (ID {aid})\n"
+                    f"Кампания: «{camp_name}»\n"
+                    "Похоже, нейрообъявление прошло модерацию и запущено."
+                )
+
+        kv_set(
+            conn,
+            "direct_state:v1",
+            {
+                "campaigns": camp_state,
+                "ads": ad_state,
+                "report_serving": sorted(serving_report_ids),
+            },
+        )
+    return notifications
 
 
 async def collect_direct() -> None:
@@ -378,16 +464,21 @@ async def collect_direct() -> None:
         timeout = httpx.Timeout(30.0, connect=10.0)
         async with httpx.AsyncClient(timeout=timeout) as client:
             data = await _fetch_all(client, _today())
-        _store(data, now)
+        notifications = _store(data, now)
+        for message in notifications:
+            await notify(message)
     except Exception as exc:  # noqa: BLE001
         ok = False
         error = str(exc)[:400]
+        inserted = False
         with tx() as conn:
-            add_event(
+            inserted = add_event(
                 conn, now, "warn", "direct",
                 "Директ: не удалось обновить статистику",
                 error,
                 dedup="direct:collect-error", dedup_ttl=3600,
             )
+        if inserted:
+            await notify(f"⚠️ Директ: не удалось обновить статистику\n{error}")
     finally:
         record_run("direct", now, ok, int((time.perf_counter() - started) * 1000), error)

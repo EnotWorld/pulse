@@ -8,8 +8,9 @@ import time
 
 import httpx
 
-from config import CONTENT_MARKER, RETENTION_DAYS, get_hosts
+from config import CONTENT_MARKER, DOMAIN_FAIL_THRESHOLD, RETENTION_DAYS, get_hosts
 from db import add_event, kv_get, kv_set, record_run, tx
+from notifier import notify
 
 UA = "Mozilla/5.0 (compatible; ProjectPulse/1.0; +local)"
 
@@ -95,6 +96,9 @@ async def collect_domains() -> None:
         ) as client:
             results = await asyncio.gather(*(_check_host(client, h) for h in hosts))
 
+        pending_down: list[tuple[str, str]] = []
+        pending_up: list[tuple[str, str]] = []
+        pending_tls: list[str] = []
         with tx() as conn:
             for r in results:
                 conn.execute(
@@ -113,6 +117,7 @@ async def collect_domains() -> None:
                     ),
                 )
                 prev = old_state.get(r["host"])
+                prev_ok = None if prev is None else bool(prev.get("ok"))
                 detail_ok = (
                     f"HTTP {r['status']} · {r['latency_ms']} мс"
                     + (f" · TLS {r['tls_days']} дн." if r["tls_days"] is not None else "")
@@ -122,6 +127,9 @@ async def collect_domains() -> None:
                     + (f" · HTTP {r['status']}" if r["status"] else "")
                     + (f" · {r['latency_ms']} мс" if r["latency_ms"] is not None else "")
                 )
+                fail_streak = 0 if r["ok"] else int((prev or {}).get("fail_streak") or 0) + 1
+                alerted = bool((prev or {}).get("alerted_down"))
+
                 if prev is None:
                     if r["ok"]:
                         add_event(
@@ -134,31 +142,52 @@ async def collect_domains() -> None:
                             conn, now, "crit", "domain",
                             f"Домен {r['host']} недоступен", detail_bad,
                         )
+                        pending_down.append((r["host"], detail_bad))
+                        alerted = True
                 else:
-                    was_ok = bool(prev.get("ok"))
-                    if was_ok and not r["ok"]:
+                    if prev_ok and not r["ok"]:
                         add_event(
                             conn, now, "crit", "domain",
                             f"Домен {r['host']} недоступен", detail_bad,
                         )
-                    elif not was_ok and r["ok"]:
+                    elif prev_ok is False and r["ok"]:
                         add_event(
                             conn, now, "ok", "domain",
                             f"Домен {r['host']} снова доступен", detail_ok,
                         )
-                    prev_tls = prev.get("tls_days")
-                    if (
-                        r["tls_days"] is not None
-                        and r["tls_days"] < 14
-                        and (prev_tls is None or prev_tls >= 14)
-                    ):
-                        add_event(
-                            conn, now, "warn", "domain",
-                            f"Сертификат {r['host']} истекает через {r['tls_days']} дн.",
-                            "Продлите сертификат в Amvera / у DNS-провайдера.",
-                            dedup=f"tls:{r['host']}", dedup_ttl=7 * 86400,
+                    # Telegram-тревога: после N неудачных проверок подряд (без флаппинга).
+                    if not r["ok"]:
+                        if not alerted and fail_streak >= DOMAIN_FAIL_THRESHOLD:
+                            pending_down.append((r["host"], detail_bad))
+                            alerted = True
+                    else:
+                        if alerted:
+                            pending_up.append((r["host"], detail_ok))
+                        alerted = False
+
+                prev_tls = (prev or {}).get("tls_days")
+                if (
+                    r["tls_days"] is not None
+                    and r["tls_days"] < 14
+                    and (prev_tls is None or prev_tls >= 14)
+                ):
+                    added = add_event(
+                        conn, now, "warn", "domain",
+                        f"Сертификат {r['host']} истекает через {r['tls_days']} дн.",
+                        "Продлите сертификат в Amvera / у DNS-провайдера.",
+                        dedup=f"tls:{r['host']}", dedup_ttl=7 * 86400,
+                    )
+                    if added and prev is not None:
+                        pending_tls.append(
+                            f"⚠️ Сертификат {r['host']} истекает через {r['tls_days']} дн.\n"
+                            "Продлите сертификат в Amvera / у DNS-провайдера."
                         )
-                new_state[r["host"]] = {"ok": r["ok"], "tls_days": r["tls_days"]}
+                new_state[r["host"]] = {
+                    "ok": r["ok"],
+                    "tls_days": r["tls_days"],
+                    "fail_streak": fail_streak,
+                    "alerted_down": alerted,
+                }
 
             # Чистим старую историю проверок.
             conn.execute(
@@ -166,6 +195,24 @@ async def collect_domains() -> None:
                 (now - RETENTION_DAYS * 86400,),
             )
             kv_set(conn, "domain_state:v1", new_state)
+
+        # Уведомления отправляем после коммита БД, чтобы сеть не держала транзакцию.
+        if pending_down:
+            if len(pending_down) == 1:
+                host, detail = pending_down[0]
+                await notify(f"🔴 Домен {host} недоступен\n{detail}")
+            else:
+                lines = "\n".join(f"• {host} — {detail}" for host, detail in pending_down)
+                await notify(f"🔴 Недоступны домены ({len(pending_down)}):\n{lines}")
+        if pending_up:
+            if len(pending_up) == 1:
+                host, detail = pending_up[0]
+                await notify(f"🟢 Домен {host} снова доступен\n{detail}")
+            else:
+                lines = "\n".join(f"• {host} — {detail}" for host, detail in pending_up)
+                await notify(f"🟢 Домены снова доступны ({len(pending_up)}):\n{lines}")
+        for message in pending_tls:
+            await notify(message)
     except Exception as exc:  # noqa: BLE001
         ok = False
         error = f"{type(exc).__name__}: {exc}"[:300]

@@ -10,6 +10,7 @@ import httpx
 
 from config import CHANNEL_LABELS, GOALS, METRIKA_API_BASE, METRIKA_COUNTER_ID, STATS_DAYS, TOKEN
 from db import add_event, record_run, tx
+from notifier import notify
 
 MSK = ZoneInfo("Europe/Moscow")
 
@@ -132,12 +133,15 @@ async def collect_metrika() -> None:
     except Exception as exc:  # noqa: BLE001
         ok = False
         error = str(exc)[:400]
+        inserted = False
         with tx() as conn:
-            add_event(
+            inserted = add_event(
                 conn, now, "warn", "metrika",
                 "Метрика: не удалось обновить статистику",
                 error,
                 dedup="metrika:collect-error", dedup_ttl=3600,
             )
+        if inserted:
+            await notify(f"⚠️ Метрика: не удалось обновить статистику\n{error}")
     finally:
         record_run("metrika", now, ok, int((time.perf_counter() - started) * 1000), error)

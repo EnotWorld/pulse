@@ -48,6 +48,20 @@ PUBLISH_INTERVAL = int(os.getenv("PULSE_PUBLISH_INTERVAL", "300") or 300)
 PUBLISH_REPO = os.getenv("PULSE_PUBLISH_REPO", "EnotWorld/pulse")
 PUBLISH_PASSWORD = os.getenv("PULSE_STATIC_PASSWORD", "")
 
+# Telegram-уведомления через бота «Ритм» (те же переменные, что у сайта).
+RITM_BOT_TOKEN = os.getenv("RITM_BOT_TOKEN", "").strip()
+try:
+    RITM_OWNER_ID = int((os.getenv("RITM_OWNER_ID") or "0").strip() or 0)
+except ValueError:
+    RITM_OWNER_ID = 0
+TELEGRAM_ENABLED = (
+    os.getenv("PULSE_TELEGRAM_ENABLED", "1").strip().lower() not in {"0", "false", "no", "off"}
+    and bool(RITM_BOT_TOKEN)
+    and RITM_OWNER_ID > 0
+)
+# Сколько подряд неудачных проверок ждать, прежде чем поднять тревогу «домен недоступен».
+DOMAIN_FAIL_THRESHOLD = max(1, int(os.getenv("PULSE_DOMAIN_FAIL_THRESHOLD", "2") or 2))
+
 RETENTION_DAYS = int(os.getenv("PULSE_RETENTION_DAYS", "7") or 7)
 STATS_DAYS = 30
 
