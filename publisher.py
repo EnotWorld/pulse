@@ -28,6 +28,7 @@ from config import (
     STATIC_DIR,
 )
 from overview import build_overview
+from site import render_index_html
 
 BUILD_DIR = BASE_DIR / "build" / "pages"
 SITE_BRANCH = "gh-pages"
@@ -67,7 +68,7 @@ def build_site() -> Path:
             child.unlink()
 
     shutil.copytree(STATIC_DIR, BUILD_DIR / "static")
-    shutil.copy2(STATIC_DIR / "index.html", BUILD_DIR / "index.html")
+    (BUILD_DIR / "index.html").write_text(render_index_html(), encoding="utf-8")
     (BUILD_DIR / ".nojekyll").write_text("", encoding="utf-8")
     (BUILD_DIR / "robots.txt").write_text("User-agent: *\nDisallow: /\n", encoding="utf-8")
 

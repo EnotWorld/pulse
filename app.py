@@ -6,10 +6,11 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 import db
+from site import render_index_html
 from collectors.direct import collect_direct
 from collectors.domains import collect_domains
 from collectors.metrika import collect_metrika
@@ -89,8 +90,9 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 @app.get("/")
-async def index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+async def index() -> HTMLResponse:
+    # Ссылки на app.js/app.css версионируются, чтобы браузер не держал старый JS.
+    return HTMLResponse(render_index_html(), headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/overview")
