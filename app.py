@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 import db
-from site import render_index_html
+from sitebuild import render_index_html
 from collectors.direct import collect_direct
 from collectors.domains import collect_domains
 from collectors.metrika import collect_metrika

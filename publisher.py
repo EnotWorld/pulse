@@ -28,7 +28,7 @@ from config import (
     STATIC_DIR,
 )
 from overview import build_overview
-from site import render_index_html
+from sitebuild import render_index_html
 
 BUILD_DIR = BASE_DIR / "build" / "pages"
 SITE_BRANCH = "gh-pages"
